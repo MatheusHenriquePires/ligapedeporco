@@ -630,6 +630,17 @@ a.pat-apoiador:hover{border-color:var(--linha-f)}
   .final-placar{font-size:44px}
   .grande-final .campeao{flex-direction:column;text-align:center;padding:22px}
 }
+.admin-classificacao{display:grid;gap:20px}
+.ajustes-rolagem{overflow-x:auto}
+.ajustes{width:100%;border-collapse:collapse;min-width:820px}
+.ajustes th{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--fraco);font-weight:500;text-align:center;padding:8px 4px}
+.ajustes th.time,.ajustes td.time{text-align:left}
+.ajustes td{padding:10px 4px;border-top:1px solid var(--linha);vertical-align:top}
+.ajustes input{width:68px;text-align:center;padding:8px 4px;border-radius:8px;border:1px solid var(--linha);background:var(--s2);color:var(--texto);font-family:var(--dados);font-size:14px}
+.ajustes input.manual{border-color:var(--acento)}
+.ajustes .auto{display:block;margin-top:4px;font-size:10px;color:var(--fraco);text-align:center;line-height:1.3}
+.ajustes .auto button{background:none;border:none;color:var(--acento);font-size:10px;cursor:pointer;padding:0 0 0 4px}
+
 .live .lado{display:flex;flex-direction:column;align-items:center;gap:10px}
 .live .lado .escudo{flex:none}
 .live .min{gap:10px}
