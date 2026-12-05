@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { calcularClassificacao, ordenarPorConfrontoDireto, resolverFinalistas } from '../src/classificacao.js';
+import { calcularClassificacao, ordenarPorConfrontoDireto, resolverFinalistas, interpretarAjuste, mesclarAjuste } from '../src/classificacao.js';
 
 const times = (...ids) => ids.map((id) => ({ id, nome: `T${id}`, slug: `t${id}` }));
 let seq = 0;
@@ -125,6 +125,76 @@ test('finalistas: 1º e 2º quando não há empate pendente', () => {
   assert.equal(r.ok, true);
   assert.equal(r.primeiro.time_id, 1);
   assert.equal(r.segundo.time_id, 2);
+});
+
+test('0 a 0 comum continua empate de 1 ponto', () => {
+  const t = calcularClassificacao({ times: times(1, 2), partidas: [jogo(1, 2, 0, 0)] });
+  assert.equal(linha(t, 1).pontos, 1);
+  assert.equal(linha(t, 1).empates, 1);
+  assert.equal(linha(t, 1).derrotas, 0);
+});
+
+test('ajuste de saldo muda só o saldo e a ordem', () => {
+  const partidas = [jogo(1, 3, 1, 0), jogo(1, 4, 0, 1), jogo(2, 3, 3, 0), jogo(2, 4, 0, 1)];
+  const t = calcularClassificacao({ times: times(1, 2, 3, 4), partidas, ajustes: [{ time_id: 1, saldo: 5 }] });
+  assert.equal(linha(t, 1).saldo, 5);
+  assert.equal(linha(t, 1).gols_pro, 1);
+  assert.equal(linha(t, 1).gols_contra, 1);
+  assert.equal(linha(t, 1).pontos, linha(t, 2).pontos);
+  assert.equal(linha(t, 1).calculado.saldo, 0);
+  assert.equal(linha(t, 1).ajustes.saldo, 5);
+  assert.equal(linha(t, 1).ajustes.pontos, null);
+  assert.equal(linha(t, 2).saldo, 2);
+  assert.ok(acima(t, 1, 2));
+});
+
+test('ajuste de pontos muda só os pontos e define os finalistas', () => {
+  const t = calcularClassificacao({
+    times: times(1, 2),
+    partidas: [jogo(1, 2, 1, 0)],
+    ajustes: [{ time_id: 2, pontos: 10 }],
+  });
+  assert.equal(linha(t, 2).pontos, 10);
+  assert.equal(linha(t, 2).vitorias, 0);
+  assert.equal(linha(t, 2).derrotas, 1);
+  assert.equal(linha(t, 2).jogos, 1);
+  assert.equal(linha(t, 2).gols_pro, 0);
+  assert.equal(linha(t, 1).pontos, 3);
+  assert.equal(linha(t, 1).vitorias, 1);
+  const r = resolverFinalistas(t);
+  assert.equal(r.ok, true);
+  assert.equal(r.primeiro.time_id, 2);
+  assert.equal(r.segundo.time_id, 1);
+});
+
+test('ajustes de colunas diferentes não se recalculam entre si', () => {
+  const t = calcularClassificacao({
+    times: times(1, 2),
+    partidas: [jogo(1, 2, 2, 0)],
+    ajustes: [{ time_id: 1, gols_pro: 9, saldo: -3, vitorias: 0, pontos: null }],
+  });
+  const a = linha(t, 1);
+  assert.equal(a.gols_pro, 9);
+  assert.equal(a.gols_contra, 0);
+  assert.equal(a.saldo, -3);
+  assert.equal(a.vitorias, 0);
+  assert.equal(a.pontos, 3);
+  assert.equal(a.jogos, 1);
+  assert.equal(a.derrotas, 0);
+  assert.equal(a.empates, 0);
+});
+
+test('interpretar e mesclar ajuste: vazio limpa, coluna omitida fica', () => {
+  assert.deepEqual(interpretarAjuste(''), { ok: true, valor: null });
+  assert.deepEqual(interpretarAjuste(-4), { ok: true, valor: -4 });
+  assert.equal(interpretarAjuste('1.5').ok, false);
+  assert.equal(interpretarAjuste(10000).ok, false);
+  const mescla = mesclarAjuste({ pontos: 8, saldo: 2, jogos: null, vitorias: null, empates: null, derrotas: null, gols_pro: null, gols_contra: null }, { saldo: null });
+  assert.equal(mescla.ok, true);
+  assert.equal(mescla.ajuste.pontos, 8);
+  assert.equal(mescla.ajuste.saldo, null);
+  const limpo = mesclarAjuste({ pontos: 8, saldo: null, jogos: null, vitorias: null, empates: null, derrotas: null, gols_pro: null, gols_contra: null }, { pontos: null });
+  assert.equal(limpo.ajuste, null);
 });
 
 test('empate total fora das duas primeiras posições não bloqueia a final', () => {

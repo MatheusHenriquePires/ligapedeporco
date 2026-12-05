@@ -1,6 +1,6 @@
 import { query, one, pool } from '../db.js';
 import { exigirAdmin } from '../auth.js';
-import { gerarCalendario, validarCalendario, TOTAL_JOGOS } from '../calendario.js';
+import { gerarCalendario, validarCalendario, TOTAL_JOGOS, podeGerarFinal } from '../calendario.js';
 import { resolverFinalistas } from '../classificacao.js';
 import { tabelaClassificacao } from './classificacao.js';
 
@@ -194,8 +194,9 @@ export default async function rotasRodadas(app) {
   });
 
   /**
-   * Cria a Grande Final (1º x 2º da fase de liga). Só com os 15 jogos da liga encerrados
-   * e sem empate total pendente nas duas primeiras posições.
+   * Cria a Grande Final (1º x 2º da fase de liga, já com ajustes manuais).
+   * Com os 15 jogos encerrados, gera direto. Com menos, só se o admin confirmar
+   * (`{ confirmarIncompleta: true }`). Empate total no topo continua bloqueando.
    */
   app.post('/final-geral', { preHandler: exigirAdmin }, async (request, reply) => {
     if (await one("SELECT id FROM rodadas WHERE fase = 'FINAL'")) {
@@ -205,8 +206,19 @@ export default async function rotasRodadas(app) {
       `SELECT COUNT(*)::int AS total, COUNT(*) FILTER (WHERE p.status = 'ENCERRADA')::int AS encerradas
        FROM partidas p JOIN rodadas r ON r.id = p.rodada_id WHERE r.fase = 'LIGA'`
     );
-    if (total !== TOTAL_JOGOS || encerradas !== total) {
-      return reply.code(400).send({ erro: `A Grande Final só pode ser criada com os ${TOTAL_JOGOS} jogos da fase de liga encerrados (${encerradas} de ${TOTAL_JOGOS}).` });
+    const liberacao = podeGerarFinal({
+      total,
+      encerradas,
+      confirmarIncompleta: request.body?.confirmarIncompleta === true,
+    });
+    if (!liberacao.ok) {
+      return reply.code(400).send({
+        erro: `A fase de liga tem ${encerradas} de ${TOTAL_JOGOS} jogos encerrados (${total} cadastrados). Confirme para gerar a Grande Final com a classificação atual.`,
+        precisaConfirmacao: true,
+        encerradas,
+        total,
+        esperado: TOTAL_JOGOS,
+      });
     }
 
     const finalistas = resolverFinalistas(await tabelaClassificacao());

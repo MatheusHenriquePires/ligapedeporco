@@ -1,4 +1,5 @@
 -- Liga Pé de Porco :: esquema do banco
+DROP TABLE IF EXISTS classificacao_ajustes CASCADE;
 DROP TABLE IF EXISTS configuracoes CASCADE;
 DROP TABLE IF EXISTS cartoes_partida CASCADE;
 DROP TABLE IF EXISTS gols_partida CASCADE;
@@ -97,8 +98,22 @@ CREATE INDEX idx_jogadores_time ON jogadores(time_id);
 CREATE INDEX idx_partidas_rodada ON partidas(rodada_id);
 CREATE INDEX idx_gols_partida_partida ON gols_partida(partida_id);
 
--- Classificação calculada a partir das partidas encerradas da fase de liga
--- (semifinal e final não entram na tabela)
+-- Ajuste manual da classificação. NULL em uma coluna = usar o valor calculado pelos jogos.
+-- Cada coluna é independente: mudar o saldo não recalcula gols nem pontos.
+CREATE TABLE classificacao_ajustes (
+  time_id      INTEGER PRIMARY KEY REFERENCES times(id) ON DELETE CASCADE,
+  pontos       INTEGER,
+  jogos        INTEGER,
+  vitorias     INTEGER,
+  empates      INTEGER,
+  derrotas     INTEGER,
+  gols_pro     INTEGER,
+  gols_contra  INTEGER,
+  saldo        INTEGER
+);
+
+-- Classificação da fase de liga (semifinal e final não entram).
+-- Coluna preenchida em classificacao_ajustes substitui só aquele número.
 CREATE OR REPLACE VIEW classificacao AS
 WITH resultados AS (
   SELECT p.time_casa_id AS time_id, p.gols_casa AS pro, p.gols_fora AS contra
@@ -115,17 +130,18 @@ SELECT
   t.slug,
   t.cor,
   t.escudo_url,
-  COUNT(r.time_id)::int                                              AS jogos,
-  COALESCE(SUM(CASE WHEN r.pro > r.contra THEN 1 ELSE 0 END), 0)::int AS vitorias,
-  COALESCE(SUM(CASE WHEN r.pro = r.contra THEN 1 ELSE 0 END), 0)::int AS empates,
-  COALESCE(SUM(CASE WHEN r.pro < r.contra THEN 1 ELSE 0 END), 0)::int AS derrotas,
-  COALESCE(SUM(r.pro), 0)::int                                        AS gols_pro,
-  COALESCE(SUM(r.contra), 0)::int                                     AS gols_contra,
-  COALESCE(SUM(r.pro) - SUM(r.contra), 0)::int                        AS saldo,
-  COALESCE(SUM(CASE WHEN r.pro > r.contra THEN 3 WHEN r.pro = r.contra THEN 1 ELSE 0 END), 0)::int AS pontos
+  COALESCE(a.jogos, COUNT(r.time_id)::int)                                              AS jogos,
+  COALESCE(a.vitorias, COALESCE(SUM(CASE WHEN r.pro > r.contra THEN 1 ELSE 0 END), 0)::int) AS vitorias,
+  COALESCE(a.empates, COALESCE(SUM(CASE WHEN r.pro = r.contra THEN 1 ELSE 0 END), 0)::int) AS empates,
+  COALESCE(a.derrotas, COALESCE(SUM(CASE WHEN r.pro < r.contra THEN 1 ELSE 0 END), 0)::int) AS derrotas,
+  COALESCE(a.gols_pro, COALESCE(SUM(r.pro), 0)::int)                                        AS gols_pro,
+  COALESCE(a.gols_contra, COALESCE(SUM(r.contra), 0)::int)                                  AS gols_contra,
+  COALESCE(a.saldo, COALESCE(SUM(r.pro) - SUM(r.contra), 0)::int)                           AS saldo,
+  COALESCE(a.pontos, COALESCE(SUM(CASE WHEN r.pro > r.contra THEN 3 WHEN r.pro = r.contra THEN 1 ELSE 0 END), 0)::int) AS pontos
 FROM times t
 LEFT JOIN resultados r ON r.time_id = t.id
-GROUP BY t.id;
+LEFT JOIN classificacao_ajustes a ON a.time_id = t.id
+GROUP BY t.id, a.jogos, a.vitorias, a.empates, a.derrotas, a.gols_pro, a.gols_contra, a.saldo, a.pontos;
 
 CREATE TABLE IF NOT EXISTS patrocinadores (
   id            SERIAL PRIMARY KEY,

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { gerarCalendario, validarCalendario, ErroCalendario, ESTRUTURA } from '../src/calendario.js';
+import { gerarCalendario, validarCalendario, ErroCalendario, ESTRUTURA, podeGerarFinal, TOTAL_JOGOS } from '../src/calendario.js';
 
 const TIMES = [11, 12, 13, 14, 15, 16];
 
@@ -126,6 +126,32 @@ test('validação gera aviso (não erro) quando os jogos de quem repete fogem do
   const r = validarCalendario(rodadas, { jogosA: [1, 3], jogosB: [2, 4] });
   assert.equal(r.ok, true);
   assert.ok(r.avisos.length > 0);
+});
+
+test('final com 15 jogos encerrados segue sem confirmação', () => {
+  const r = podeGerarFinal({ total: TOTAL_JOGOS, encerradas: TOTAL_JOGOS });
+  assert.equal(r.ok, true);
+  assert.equal(r.completa, true);
+});
+
+test('final com menos de 15 jogos pede confirmação e segue se o admin confirmar', () => {
+  const bloqueada = podeGerarFinal({ total: 14, encerradas: 14 });
+  assert.equal(bloqueada.ok, false);
+  assert.equal(bloqueada.precisaConfirmacao, true);
+  assert.equal(bloqueada.encerradas, 14);
+  assert.equal(bloqueada.esperado, 15);
+
+  const liberada = podeGerarFinal({ total: 14, encerradas: 14, confirmarIncompleta: true });
+  assert.equal(liberada.ok, true);
+  assert.equal(liberada.completa, false);
+});
+
+test('15 jogos cadastrados com algum em aberto também pedem confirmação', () => {
+  const r = podeGerarFinal({ total: 15, encerradas: 10, confirmarIncompleta: 'true' });
+  assert.equal(r.ok, false);
+  const ok = podeGerarFinal({ total: 15, encerradas: 15, confirmarIncompleta: false });
+  assert.equal(ok.ok, true);
+  assert.equal(ok.completa, true);
 });
 
 test('validação aponta como erro quem joga duas partidas seguidas', () => {

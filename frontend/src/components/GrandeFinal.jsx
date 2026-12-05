@@ -31,7 +31,7 @@ export default function GrandeFinal() {
     <section className="secao grande-final">
       <div className="secao-topo">
         <div><h2><Trophy />Grande Final</h2><p>1º x 2º colocado da fase de liga · jogo único{formatarDia(dados.rodada?.data ?? dados.data) ? ` · ${formatarDia(dados.rodada?.data ?? dados.data)}` : ''}</p></div>
-        {liga && <span className="etiqueta fria">Fase de liga: {liga.encerradas} de {liga.total || 15} jogos</span>}
+        {liga && <span className="etiqueta fria">Fase de liga: {liga.encerradas} de 15 jogos</span>}
       </div>
 
       {campeao && (

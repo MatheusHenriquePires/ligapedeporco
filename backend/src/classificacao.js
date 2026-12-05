@@ -18,7 +18,79 @@ export const CRITERIOS = [
   'Sorteio da Comissão',
 ];
 
+/** Colunas que o admin pode fixar na mão. null = continua no cálculo automático. */
+export const COLUNAS_AJUSTE = ['pontos', 'jogos', 'vitorias', 'empates', 'derrotas', 'gols_pro', 'gols_contra', 'saldo'];
+
+const ROTULO_COLUNA = {
+  pontos: 'pontos',
+  jogos: 'jogos',
+  vitorias: 'vitórias',
+  empates: 'empates',
+  derrotas: 'derrotas',
+  gols_pro: 'gols pró',
+  gols_contra: 'gols contra',
+  saldo: 'saldo',
+};
+
+export const rotuloColunaAjuste = (coluna) => ROTULO_COLUNA[coluna] ?? coluna;
+
+/** null/vazio volta ao automático. Inteiro entre -9999 e 9999 grava só aquela coluna. */
+export function interpretarAjuste(valor) {
+  if (valor === null || valor === undefined || valor === '') return { ok: true, valor: null };
+  let n = valor;
+  if (typeof valor === 'string') {
+    const texto = valor.trim();
+    if (texto === '') return { ok: true, valor: null };
+    if (!/^-?\d+$/.test(texto)) return { ok: false };
+    n = Number(texto);
+  }
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < -9999 || n > 9999) return { ok: false };
+  return { ok: true, valor: n };
+}
+
+/**
+ * Junta o que já está gravado com as colunas enviadas.
+ * Coluna ausente permanece. null limpa. Se tudo ficar vazio, o ajuste some.
+ */
+export function mesclarAjuste(existente, campos) {
+  const resultado = {};
+  for (const col of COLUNAS_AJUSTE) {
+    if (Object.prototype.hasOwnProperty.call(campos, col)) {
+      const lido = interpretarAjuste(campos[col]);
+      if (!lido.ok) return { ok: false, coluna: col };
+      resultado[col] = lido.valor;
+    } else {
+      resultado[col] = existente?.[col] ?? null;
+    }
+  }
+  const vazio = COLUNAS_AJUSTE.every((c) => resultado[c] == null);
+  return { ok: true, ajuste: vazio ? null : resultado };
+}
+
 const encerrada = (p) => p.gols_casa != null && p.gols_fora != null && (p.status === undefined || p.status === 'ENCERRADA');
+
+/** Efeito de uma partida encerrada em cada lado. Vitória 3, empate 1, derrota 0. */
+function efeitos(p) {
+  const proCasa = p.gols_casa;
+  const proFora = p.gols_fora;
+  const casa = { pontos: 0, vitoria: false, empate: false, derrota: false, pro: proCasa, contra: proFora };
+  const fora = { pontos: 0, vitoria: false, empate: false, derrota: false, pro: proFora, contra: proCasa };
+  if (proCasa > proFora) { casa.pontos = 3; casa.vitoria = true; fora.derrota = true; }
+  else if (proCasa < proFora) { fora.pontos = 3; fora.vitoria = true; casa.derrota = true; }
+  else { casa.pontos = 1; fora.pontos = 1; casa.empate = true; fora.empate = true; }
+  return { casa, fora };
+}
+
+function somarLado(lado, efeito) {
+  lado.jogos += 1;
+  lado.gols_pro += efeito.pro;
+  lado.gols_contra += efeito.contra;
+  lado.saldo += efeito.pro - efeito.contra;
+  lado.pontos += efeito.pontos;
+  if (efeito.vitoria) lado.vitorias += 1;
+  else if (efeito.empate) lado.empates += 1;
+  else if (efeito.derrota) lado.derrotas += 1;
+}
 
 /** Compara arrays de números do maior para o menor (lexicográfico). */
 const compararDesc = (a, b) => {
@@ -50,11 +122,11 @@ export function miniTabela(ids, partidas) {
     if (!encerrada(p) || !conjunto.has(p.time_casa_id) || !conjunto.has(p.time_fora_id)) continue;
     const casa = tabela.get(p.time_casa_id);
     const fora = tabela.get(p.time_fora_id);
-    casa.gp += p.gols_casa; fora.gp += p.gols_fora;
-    casa.saldo += p.gols_casa - p.gols_fora; fora.saldo += p.gols_fora - p.gols_casa;
-    if (p.gols_casa > p.gols_fora) casa.pontos += 3;
-    else if (p.gols_casa < p.gols_fora) fora.pontos += 3;
-    else { casa.pontos += 1; fora.pontos += 1; }
+    const efeito = efeitos(p);
+    casa.gp += efeito.casa.pro; fora.gp += efeito.fora.pro;
+    casa.saldo += efeito.casa.pro - efeito.casa.contra;
+    fora.saldo += efeito.fora.pro - efeito.fora.contra;
+    casa.pontos += efeito.casa.pontos; fora.pontos += efeito.fora.pontos;
   }
   return tabela;
 }
@@ -63,6 +135,30 @@ export function miniTabela(ids, partidas) {
 export function ordenarPorConfrontoDireto(ids, partidas) {
   const mini = miniTabela(ids, partidas);
   return particionar(ids, (id) => [mini.get(id).pontos, mini.get(id).saldo, mini.get(id).gp]).flat();
+}
+
+function valorAplicavel(bruto) {
+  if (bruto === null || bruto === undefined || bruto === '') return null;
+  const n = typeof bruto === 'number' ? bruto : (/^-?\d+$/.test(String(bruto).trim()) ? Number(String(bruto).trim()) : NaN);
+  return Number.isInteger(n) ? n : null;
+}
+
+/** Troca só as colunas com número gravado. O resto fica no valor calculado. */
+function aplicarAjustes(itens, ajustes) {
+  const mapa = new Map((ajustes ?? []).map((a) => [a.time_id, a]));
+  for (const item of itens) {
+    const fonte = mapa.get(item.time_id) ?? {};
+    const calculado = {};
+    const gravado = {};
+    for (const col of COLUNAS_AJUSTE) {
+      calculado[col] = item[col];
+      const valor = valorAplicavel(fonte[col]);
+      gravado[col] = valor;
+      if (valor !== null) item[col] = valor;
+    }
+    item.calculado = calculado;
+    item.ajustes = gravado;
+  }
 }
 
 function estatisticas(times, partidas, cartoes) {
@@ -79,12 +175,9 @@ function estatisticas(times, partidas, cartoes) {
     const casa = mapa.get(p.time_casa_id);
     const fora = mapa.get(p.time_fora_id);
     if (!casa || !fora) continue;
-    for (const [time, pro, contra] of [[casa, p.gols_casa, p.gols_fora], [fora, p.gols_fora, p.gols_casa]]) {
-      time.jogos += 1; time.gols_pro += pro; time.gols_contra += contra; time.saldo += pro - contra;
-      if (pro > contra) { time.vitorias += 1; time.pontos += 3; }
-      else if (pro < contra) time.derrotas += 1;
-      else { time.empates += 1; time.pontos += 1; }
-    }
+    const efeito = efeitos(p);
+    somarLado(casa, efeito.casa);
+    somarLado(fora, efeito.fora);
   }
   for (const c of cartoes) {
     const time = mapa.get(c.time_id);
@@ -132,12 +225,14 @@ function desempatar(grupo, partidas, de = 0) {
 }
 
 /**
- * @param {{times: object[], partidas: object[], cartoes?: object[]}} dados
+ * @param {{times: object[], partidas: object[], cartoes?: object[], ajustes?: object[]}} dados
  *   partidas: apenas jogos da fase de liga (os não encerrados são ignorados)
+ *   ajustes: overrides por time; coluna null ou ausente continua automática
  * @returns tabela ordenada, com posicao, criterio_desempate e empate_total
  */
-export function calcularClassificacao({ times, partidas, cartoes = [] }) {
+export function calcularClassificacao({ times, partidas, cartoes = [], ajustes = [] }) {
   const itens = estatisticas(times, partidas, cartoes);
+  aplicarAjustes(itens, ajustes);
   const porPontos = particionar(itens, (t) => [t.pontos]);
   const tabela = porPontos.flatMap((grupo) => desempatar(grupo, partidas));
   tabela.forEach((t, i) => { t.posicao = i + 1; });

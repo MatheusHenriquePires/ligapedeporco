@@ -10,6 +10,23 @@
 export const ESTRUTURA = [4, 4, 4, 3];
 export const TOTAL_JOGOS = 15;
 
+/**
+ * A final segue direto quando os 15 jogos da liga estão encerrados.
+ * Com menos jogos (ou algum ainda aberto), só segue se o admin confirmar.
+ */
+export function podeGerarFinal({ total, encerradas, confirmarIncompleta = false } = {}) {
+  const completa = total === TOTAL_JOGOS && encerradas === total;
+  if (completa) return { ok: true, completa: true };
+  if (confirmarIncompleta === true) return { ok: true, completa: false };
+  return {
+    ok: false,
+    precisaConfirmacao: true,
+    encerradas,
+    total,
+    esperado: TOTAL_JOGOS,
+  };
+}
+
 export class ErroCalendario extends Error {
   constructor(mensagem) {
     super(mensagem);

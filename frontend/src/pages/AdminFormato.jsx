@@ -254,6 +254,182 @@ export function CartoesPartida({ partida, jogadoresCasa, jogadoresFora, avisar, 
   );
 }
 
+const COLUNAS_AJUSTE = [
+  { id: 'pontos', rotulo: 'P', titulo: 'Pontos' },
+  { id: 'jogos', rotulo: 'J', titulo: 'Jogos' },
+  { id: 'vitorias', rotulo: 'V', titulo: 'Vitórias' },
+  { id: 'empates', rotulo: 'E', titulo: 'Empates' },
+  { id: 'derrotas', rotulo: 'D', titulo: 'Derrotas' },
+  { id: 'gols_pro', rotulo: 'GP', titulo: 'Gols pró' },
+  { id: 'gols_contra', rotulo: 'GC', titulo: 'Gols contra' },
+  { id: 'saldo', rotulo: 'SG', titulo: 'Saldo de gols' },
+];
+
+const mostrarNumero = (coluna, valor) => {
+  if (valor == null || valor === '') return '–';
+  if (coluna === 'saldo' && Number(valor) > 0) return `+${valor}`;
+  return String(valor);
+};
+
+function lerAjuste(texto) {
+  const limpo = String(texto ?? '').trim();
+  if (limpo === '') return { ok: true, valor: null };
+  if (!/^-?\d+$/.test(limpo)) return { ok: false };
+  const valor = Number(limpo);
+  if (valor < -9999 || valor > 9999) return { ok: false };
+  return { ok: true, valor };
+}
+
+/* -------------------- Ajuste manual da classificação --------------------- */
+export function PainelAjustes({ avisar, recarregar }) {
+  const [linhas, setLinhas] = useState([]);
+  const [rascunho, setRascunho] = useState({});
+  const [salvando, setSalvando] = useState(null);
+  const [carregando, setCarregando] = useState(true);
+
+  const aplicar = useCallback((dados) => {
+    setLinhas(dados);
+    setRascunho(Object.fromEntries(dados.map((t) => [
+      t.time_id,
+      Object.fromEntries(COLUNAS_AJUSTE.map((c) => [c.id, t.ajustes?.[c.id] == null ? '' : String(t.ajustes[c.id])])),
+    ])));
+  }, []);
+
+  useEffect(() => {
+    let vivo = true;
+    api('/classificacao/ajustes', { auth: true })
+      .then((dados) => { if (vivo) { aplicar(dados); setCarregando(false); } })
+      .catch((erro) => { if (vivo) { avisar(erro.message, 'erro'); setCarregando(false); } });
+    return () => { vivo = false; };
+    // avisar muda a cada render do painel; a carga é só na entrada da aba.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aplicar]);
+
+  function valorAtual(timeId, coluna) {
+    return linhas.find((t) => t.time_id === timeId)?.ajustes?.[coluna] ?? null;
+  }
+
+  async function gravar(timeId, coluna, texto) {
+    const lido = lerAjuste(texto);
+    if (!lido.ok) {
+      avisar('Use um número inteiro entre -9999 e 9999, ou deixe vazio para voltar ao automático.', 'erro');
+      const atual = valorAtual(timeId, coluna);
+      setRascunho((r) => ({ ...r, [timeId]: { ...r[timeId], [coluna]: atual == null ? '' : String(atual) } }));
+      return;
+    }
+    if (lido.valor === valorAtual(timeId, coluna)) return;
+    setSalvando(`${timeId}:${coluna}`);
+    try {
+      const dados = await api('/classificacao/ajustes', {
+        method: 'PUT',
+        auth: true,
+        body: { ajustes: [{ time_id: timeId, [coluna]: lido.valor }] },
+      });
+      aplicar(dados);
+      avisar(lido.valor == null ? 'Coluna voltou ao automático.' : 'Ajuste salvo. As outras colunas não mudaram.');
+      recarregar();
+    } catch (erro) { avisar(erro.message, 'erro'); }
+    setSalvando(null);
+  }
+
+  async function limparTime(timeId) {
+    setSalvando(`time:${timeId}`);
+    try {
+      const campos = { time_id: timeId };
+      for (const c of COLUNAS_AJUSTE) campos[c.id] = null;
+      const dados = await api('/classificacao/ajustes', { method: 'PUT', auth: true, body: { ajustes: [campos] } });
+      aplicar(dados);
+      avisar('Ajustes deste time removidos. A linha voltou ao cálculo dos jogos.');
+      recarregar();
+    } catch (erro) { avisar(erro.message, 'erro'); }
+    setSalvando(null);
+  }
+
+  return (
+    <div className="card">
+      <h3 style={{ marginBottom: 6 }}>Ajuste manual da classificação</h3>
+      <p style={{ color: 'var(--fraco)', fontSize: 13, marginBottom: 14 }}>
+        Só administradores editam estes números. Campo vazio segue o cálculo dos jogos.
+        Um número grava só aquela coluna: mudar o saldo, por exemplo, não mexe em gols, pontos nem no resto.
+        A ordem da tabela e os finalistas usam esses valores.
+      </p>
+      {carregando ? <p className="vazio">Carregando…</p> : (
+        <div className="ajustes-rolagem">
+          <table className="ajustes">
+            <thead>
+              <tr>
+                <th className="time">Time</th>
+                {COLUNAS_AJUSTE.map((c) => <th key={c.id} title={c.titulo}>{c.rotulo}</th>)}
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {linhas.map((t) => {
+                const temManual = COLUNAS_AJUSTE.some((c) => t.ajustes?.[c.id] != null);
+                return (
+                  <tr key={t.time_id}>
+                    <td className="time">
+                      <strong>{t.posicao}º {t.nome}</strong>
+                    </td>
+                    {COLUNAS_AJUSTE.map((c) => {
+                      const manual = t.ajustes?.[c.id] != null;
+                      const ocupado = salvando === `${t.time_id}:${c.id}`;
+                      return (
+                        <td key={c.id}>
+                          <input
+                            aria-label={`${c.titulo} de ${t.nome}`}
+                            inputMode="numeric"
+                            disabled={!!salvando}
+                            className={manual ? 'manual' : undefined}
+                            placeholder={mostrarNumero(c.id, t.calculado?.[c.id])}
+                            value={rascunho[t.time_id]?.[c.id] ?? ''}
+                            onChange={(e) => setRascunho((r) => ({
+                              ...r,
+                              [t.time_id]: { ...r[t.time_id], [c.id]: e.target.value },
+                            }))}
+                            onBlur={(e) => gravar(t.time_id, c.id, e.target.value)}
+                            onKeyDown={(e) => { if (e.key === 'Enter') e.currentTarget.blur(); }}
+                          />
+                          <small className="auto">
+                            {ocupado ? 'salvando…' : manual ? `auto ${mostrarNumero(c.id, t.calculado?.[c.id])}` : 'automático'}
+                            {manual && !salvando && (
+                              <button
+                                type="button"
+                                onMouseDown={(e) => e.preventDefault()}
+                                onClick={() => gravar(t.time_id, c.id, '')}
+                              >
+                                limpar
+                              </button>
+                            )}
+                          </small>
+                        </td>
+                      );
+                    })}
+                    <td>
+                      {temManual && (
+                        <button
+                          type="button"
+                          className="btn vazado mini"
+                          disabled={!!salvando}
+                          onMouseDown={(e) => e.preventDefault()}
+                          onClick={() => limparTime(t.time_id)}
+                        >
+                          Limpar time
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+          {linhas.length === 0 && <p className="vazio">Sem times na classificação.</p>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ----------------------- Desempate manual (Comissão) ----------------------- */
 export function PainelDesempate({ classificacao, recarregar, avisar }) {
   const [valores, setValores] = useState({});
@@ -330,6 +506,7 @@ export function PainelGrandeFinal({ classificacao, recarregar, avisar }) {
   const [dados, setDados] = useState(null);
   const [enviando, setEnviando] = useState(false);
   const [dataFinal, setDataFinal] = useState('');
+  const [confirmarFinal, setConfirmarFinal] = useState(false);
 
   const carregar = useCallback(async () => {
     try {
@@ -349,11 +526,24 @@ export function PainelGrandeFinal({ classificacao, recarregar, avisar }) {
     } catch (erro) { avisar(erro.message, 'erro'); }
   }
 
-  async function gerar() {
+  function pedirGeracao() {
+    if (!dados?.liga?.completa) {
+      setConfirmarFinal(true);
+      return;
+    }
+    gerar(false);
+  }
+
+  async function gerar(confirmarIncompleta) {
     setEnviando(true);
     try {
-      await api('/rodadas/final-geral', { method: 'POST', auth: true });
+      await api('/rodadas/final-geral', {
+        method: 'POST',
+        auth: true,
+        body: confirmarIncompleta ? { confirmarIncompleta: true } : undefined,
+      });
       avisar('Grande Final criada! Lance o resultado na aba "Partidas e placares".');
+      setConfirmarFinal(false);
       await carregar();
       recarregar();
     } catch (erro) { avisar(erro.message, 'erro'); }
@@ -380,7 +570,7 @@ export function PainelGrandeFinal({ classificacao, recarregar, avisar }) {
       <div className="card">
         <h3 style={{ marginBottom: 6 }}>Grande Final Geral</h3>
         <p style={{ color: 'var(--fraco)', fontSize: 13, marginBottom: 14 }}>
-          Jogo único: 1º x 2º colocado da fase de liga. Fase de liga: <b>{liga.encerradas} de {liga.total || 15}</b> jogos encerrados.
+          Jogo único: 1º x 2º colocado da fase de liga. Fase de liga: <b>{liga.encerradas} de 15</b> jogos encerrados{liga.total === 15 ? '' : ` (${liga.total} cadastrados)`}.
         </p>
 
         <div className="linha-campos" style={{ alignItems: 'flex-end', marginBottom: 14 }}>
@@ -405,12 +595,13 @@ export function PainelGrandeFinal({ classificacao, recarregar, avisar }) {
                 Há empate total nas duas primeiras posições. Defina o desempate da Comissão na aba "Classificação".
               </p>
             )}
-            <button type="button" className="btn" disabled={!liga.completa || empateNoTopo || enviando} onClick={gerar}>
+            <button type="button" className="btn" disabled={empateNoTopo || enviando || !primeiro || !segundo} onClick={pedirGeracao}>
               <Trophy className="i" />{enviando ? 'Gerando…' : 'Gerar Grande Final'}
             </button>
             {!liga.completa && (
               <p style={{ color: 'var(--fraco)', fontSize: 12, marginTop: 8 }}>
-                O botão libera quando os 15 jogos da fase de liga estiverem encerrados.
+                A fase de liga tem {liga.encerradas} de 15 jogos encerrados ({liga.total} cadastrados).
+                Dá para gerar mesmo assim: o sistema pede confirmação e usa a classificação atual, inclusive os ajustes manuais.
               </p>
             )}
           </>
@@ -436,6 +627,18 @@ export function PainelGrandeFinal({ classificacao, recarregar, avisar }) {
           </p>
         )}
       </div>
+
+      <ModalConfirmar
+        aberto={confirmarFinal}
+        titulo="Gerar a final com a liga incompleta"
+        mensagem={`Foram encerrados ${liga.encerradas} de 15 jogos da fase de liga (${liga.total} cadastrados). A Grande Final será ${primeiro?.nome ?? '—'} × ${segundo?.nome ?? '—'}, pela classificação atual, já com os ajustes manuais. Deseja gerar mesmo assim?`}
+        rotuloConfirmar="Gerar mesmo assim"
+        rotuloProcessando="Gerando…"
+        perigo={false}
+        onCancelar={() => setConfirmarFinal(false)}
+        onConfirmar={() => gerar(true)}
+        confirmando={enviando}
+      />
     </div>
   );
 }

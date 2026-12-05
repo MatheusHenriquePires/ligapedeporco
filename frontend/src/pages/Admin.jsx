@@ -7,7 +7,7 @@ import ModalConfirmar from '../components/ModalConfirmar.jsx';
 import CampoImagem from '../components/CampoImagem.jsx';
 import Escudo from '../components/Escudo.jsx';
 import FotoJogador from '../components/FotoJogador.jsx';
-import { GeradorCalendario, CartoesPartida, PainelDesempate, PainelGrandeFinal } from './AdminFormato.jsx';
+import { GeradorCalendario, CartoesPartida, PainelAjustes, PainelDesempate, PainelGrandeFinal } from './AdminFormato.jsx';
 
 const ABAS = [
   { id: 'times', rotulo: 'Times' },
@@ -90,7 +90,12 @@ export default function Admin() {
       {aba === 'jogadores' && <PainelJogadores {...props} />}
       {aba === 'rodadas' && <PainelRodadas {...props} />}
       {aba === 'partidas' && <PainelPartidas {...props} />}
-      {aba === 'classificacao' && <PainelDesempate {...props} />}
+      {aba === 'classificacao' && (
+        <div className="admin-classificacao">
+          <PainelAjustes avisar={avisar} recarregar={recarregar} />
+          <PainelDesempate {...props} />
+        </div>
+      )}
       {aba === 'final' && <PainelGrandeFinal {...props} />}
       {aba === 'patrocinadores' && <PainelPatrocinadores {...props} />}
     </div>
